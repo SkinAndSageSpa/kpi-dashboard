@@ -55,10 +55,11 @@ function loadCache() {
   try {
     const c = JSON.parse(fs.readFileSync(CACHE_FILE, 'utf8'));
     // Staff roles (see staffRoles.js) aren't KPI numbers — keep them across version bumps.
-    if (c.version !== CACHE_VERSION) return { version: CACHE_VERSION, businesses: {}, staffRoles: c.staffRoles || {} };
+    if (c.version !== CACHE_VERSION) return { version: CACHE_VERSION, businesses: {}, staffRoles: c.staffRoles || {}, staffNames: c.staffNames || {} };
     c.staffRoles = c.staffRoles || {};
+    c.staffNames = c.staffNames || {};
     return c;
-  } catch { return { version: CACHE_VERSION, businesses: {}, staffRoles: {} }; }
+  } catch { return { version: CACHE_VERSION, businesses: {}, staffRoles: {}, staffNames: {} }; }
 }
 
 function saveCache(cache) {
@@ -100,7 +101,12 @@ const ACCOUNTS = [
   // BabaLouise (added 2026-12-14): its own Mangomint account + cookie secret.
   // optional = until the secret is added, the column shows "not connected yet"
   // instead of failing the whole run.
-  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'] },
+  // excludeStaff (Morgan 2026-12-14): Sales/Utilization/Retention count every
+  // staff member EXCEPT these (matched on the start of their Mangomint name), so
+  // anyone hired later is included automatically. Memberships are client-level
+  // and aren't affected. See prepareExcludedStaff.
+  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'],
+    excludeStaff: /^\s*(nigel|diane|rachel|morgan|baba\s*louise)\b/i },
 ];
 
 // Metrics an account scrape fetches (default: the owner dashboard's three).
@@ -1289,6 +1295,69 @@ async function prepareStaffGroups(browser, account, cache) {
   }
 }
 
+// Staff ids for an account with `excludeStaff`: every staff id the reports know
+// (active + archived) whose name does NOT match the pattern. Names are looked up
+// once per id and remembered in the cache (cache.staffNames). An id whose name
+// can't be found fails the account rather than risk counting an excluded person.
+async function prepareExcludedStaff(browser, account, cache) {
+  const { context, page, base, apiHeaders } = await openAccount(browser, account);
+  try {
+    const utilUrl = await generateReportUrl(page, base, 'Business Intelligence: Appointments', '/reports/business-intelligence/appointments', true);
+    const allStaffIds = JSON.parse(new URL(utilUrl).searchParams.get('settings') || '{}').staffIds || [];
+    if (!allStaffIds.length) throw new Error('no staff ids in report settings');
+
+    const names = cache.staffNames[account.key] || (cache.staffNames[account.key] = {});
+    const getJson = url => page.evaluate(async ({ url, hdr }) => {
+      const r = await fetch(url, { headers: hdr, credentials: 'include' });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      return r.json();
+    }, { url, hdr: apiHeaders });
+    const nameFrom = o => {
+      if (!o || typeof o !== 'object') return null;
+      const first = o.firstName || o.first_name, last = o.lastName || o.last_name;
+      if (first) return `${first} ${last || ''}`.trim();
+      return o.displayName || o.fullName || o.name || null;
+    };
+
+    for (const id of allStaffIds) {
+      if (names[id]) continue;
+      let name = null;
+      // 1. Staff settings API (same family staffRoles.js already uses).
+      try {
+        const r = await getJson(`/api/v1/company-settings/staff/${id}`);
+        name = nameFrom(r) || nameFrom(r.staff) || nameFrom(r.data) || nameFrom(r.staffById?.[id]) || nameFrom(r.staffsById?.[id]);
+      } catch (e) { /* fall through */ }
+      // 2. That one person's Utilization report over the last year: its staff row is their name.
+      if (!name) {
+        const u = new URL(utilUrl);
+        const settings = JSON.parse(u.searchParams.get('settings') || '{}');
+        settings.timePeriodStart = completedMonthWindow(12).start;
+        settings.timePeriodEndExclusive = currentMonthWindows().mtdEnd;
+        settings.staffIds = [id];
+        u.searchParams.set('settings', JSON.stringify(settings));
+        const p = await context.newPage();
+        try {
+          await p.goto(u.toString(), { waitUntil: 'domcontentloaded' });
+          await p.waitForTimeout(3000);
+          const rows = parseStaffAvailBooked(await p.evaluate(() => document.body?.innerText || '')) || [];
+          if (rows.length === 1) name = rows[0].name;
+        } catch (e) { /* reported below */ } finally { await p.close(); }
+      }
+      if (!name) throw new Error(`couldn't find the name of staff id ${id} — not guessing whether to exclude them`);
+      names[id] = name;
+    }
+
+    const excluded = allStaffIds.filter(id => account.excludeStaff.test(names[id]));
+    const included = allStaffIds.filter(id => !excluded.includes(id));
+    console.log(`  [Staff] ${account.label} counted: ${included.map(id => names[id]).join(', ') || '(none)'}`);
+    console.log(`  [Staff] ${account.label} excluded: ${excluded.map(id => names[id]).join(', ') || '(none)'}`);
+    if (!included.length) throw new Error('every staff member is excluded');
+    return included;
+  } finally {
+    await context.close();
+  }
+}
+
 // ── Main ──────────────────────────────────────────────────────────────────────
 
 // ── Asana overdue tasks ───────────────────────────────────────────────────────
@@ -1409,7 +1478,20 @@ async function main() {
         continue;
       }
       try {
-        businessData.push(await scrapeAccount(browser, account, cache));
+        if (account.excludeStaff) {
+          account.staffIds = await prepareExcludedStaff(browser, account, cache);
+          // Cached months were computed for a particular staff set — recompute if it changed.
+          const sig = [...account.staffIds].sort((a, b) => a - b).join(',');
+          const bc = cache.businesses[account.key];
+          if (bc && bc.staffSig !== sig) {
+            console.log(`  [${account.label}] counted staff changed — dropping cached months`);
+            bc.periods = {};
+          }
+          businessData.push(await scrapeAccount(browser, account, cache));
+          cache.businesses[account.key].staffSig = sig;
+        } else {
+          businessData.push(await scrapeAccount(browser, account, cache));
+        }
         saveCache(cache); // checkpoint — a run killed by the job timeout keeps what it fetched
       } catch (err) {
         console.error(`ERROR scraping ${account.label}: ${err.message}`);
