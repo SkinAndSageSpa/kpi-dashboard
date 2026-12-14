@@ -371,12 +371,15 @@ function businessPanel(biz, errorText = OWNER_ERROR_TEXT) {
   const { label, periods, error } = biz;
 
   if (error) {
+    const text = biz.notConnected
+      ? `Not connected yet — add the ${biz.notConnected} secret in GitHub to show data.`
+      : errorText;
     return `
       <div class="biz-panel error-panel">
         <div class="biz-header">
           <div class="biz-name">${label}</div>
         </div>
-        <div class="error-body">${errorText}</div>
+        <div class="error-body">${text}</div>
       </div>`;
   }
 
@@ -633,7 +636,7 @@ header h1 {
 
 .dashboard {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr)); /* Skin & Sage · WAXON · BabaLouise */
   gap: 14px;
 }
 
