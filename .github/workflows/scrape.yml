@@ -24,6 +24,7 @@ jobs:
       TEAM_WAXON_OUT: team-waxon.html
       SKINSAGE_MANGOMINT_COOKIES: ${{ secrets.SKINSAGE_MANGOMINT_COOKIES }}
       WAXON_MANGOMINT_COOKIES: ${{ secrets.WAXON_MANGOMINT_COOKIES }}
+      BABALOUISE_MANGOMINT_COOKIES: ${{ secrets.BABALOUISE_MANGOMINT_COOKIES }}
       # Owner dashboard password (src/lockPage.js). Unset → owner page is replaced
       # by a "not configured" page rather than published unencrypted.
       DASHBOARD_PASSWORD: ${{ secrets.DASHBOARD_PASSWORD }}
