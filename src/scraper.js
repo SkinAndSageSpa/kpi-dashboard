@@ -96,7 +96,7 @@ const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR || '/tmp/kpi-screenshots';
 // Business-level (3-column) panels show 3 historic months + current; location
 // panels show 2 historic + current — same fetch/calc code, just fewer months back.
 const ACCOUNTS = [
-  { key: 'skinsage', label: 'Skin & Sage', locationId: '560372', cookieEnv: 'SKINSAGE_MANGOMINT_COOKIES', monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'] },
+  { key: 'skinsage', label: 'Skin & Sage', locationId: '560372', cookieEnv: 'SKINSAGE_MANGOMINT_COOKIES', monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps', 'mem'] },
   { key: 'waxon',    label: 'WAXON',       locationId: '812513', cookieEnv: 'WAXON_MANGOMINT_COOKIES',    monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps', 'mem'] },
   // BabaLouise (added 2026-12-14): its own Mangomint account + cookie secret.
   // optional = until the secret is added, the column shows "not connected yet"
@@ -104,13 +104,13 @@ const ACCOUNTS = [
   // excludeStaff (Morgan 2026-12-14): Sales/Utilization/Retention count every
   // staff member EXCEPT these (matched on the start of their Mangomint name), so
   // anyone hired later is included automatically. Memberships are client-level
-  // and aren't affected. See prepareExcludedStaff.
-  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'],
+  // and BabaLouise has none anyway. See prepareExcludedStaff.
+  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps'], // no memberships at BabaLouise
     excludeStaff: /^\s*(nigel|diane|rachel|morgan|baba\s*louise)\b/i },
 ];
 
 // Metrics an account scrape fetches (default: the owner dashboard's three).
-// 'pps' = BI Sales "Avg Product Total Per Sale" — only the manager pages show it.
+// 'pps' = BI Sales "Avg Product Total Per Sale" — manager pages + owner top row (all 3 businesses).
 // 'mem' = Membership Payments counts per membership name — owner page business +
 // location panels (location panels narrow every membership report to their locationIds).
 const DEFAULT_METRICS = ['sales', 'util', 'ret'];
