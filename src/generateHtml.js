@@ -424,6 +424,20 @@ function businessPanel(biz, errorText = OWNER_ERROR_TEXT) {
     mtd: true,
   });
 
+  // Products per Sale = Mangomint BI Sales "Avg Product Total Per Sale", same
+  // number as the manager pages' Product Sales / Service card (2026-12-14).
+  const ph = periods.some(p => p && 'productPerSale' in p)
+    ? trendHealthSales(cur?.productPerSale ?? null, m1?.productPerSale ?? null, OWNER_PCT_BAND)
+    : 'neutral';
+  const ppsCard = periods.some(p => p && 'productPerSale' in p) ? kpiCard({
+    label: 'Products per Sale',
+    health: ph,
+    currentDisplay: cur?.productPerSale == null ? '—' : dollars2(cur.productPerSale),
+    chart: bigChart(periods.map(p => p?.productPerSale ?? null), pLabels, ph, dollars2),
+    projRow: '',
+    mtd: true,
+  }) : '';
+
   // Only colored when the current month is the live active count (live set) —
   // the billed-so-far fallback would read as a drop for most of the month.
   const mh = cur?.memberships?.live
@@ -438,7 +452,7 @@ function businessPanel(biz, errorText = OWNER_ERROR_TEXT) {
     mtd: true,
   }) : '';
 
-  const overall = overallHealth([sh, uh, rh, mh]);
+  const overall = overallHealth([sh, uh, rh, ph, mh]);
 
   const pill = { green: 'Thriving', amber: 'Watch', red: 'Needs Love', neutral: 'No Data' };
 
@@ -452,6 +466,7 @@ function businessPanel(biz, errorText = OWNER_ERROR_TEXT) {
         ${salesCard}
         ${utilCard}
         ${retCard}
+        ${ppsCard}
         ${memCard}
       </div>
     </div>`;
@@ -943,7 +958,7 @@ ${locationsSection(locations)}
 ${overdueSection(overdue)}
 
 <footer>
-  Sales = adjusted total &nbsp;·&nbsp; Utilization = booked ÷ available hrs (MTD) &nbsp;·&nbsp; Retention = retained within 180 days &nbsp;·&nbsp; Memberships = active (membership payments that month; current month = memberships Active today in Apps &rarr; Memberships, paused/scheduled not counted; internal and room-rent plans excluded), dot = new memberships &nbsp;·&nbsp; Sales/Memberships colors = trend vs prior month: green &gt;+1% · amber ±1% · red &lt;−1% &nbsp;·&nbsp; Retention colors = green &gt;+1pt · amber ±1pt · red &lt;−1pt &nbsp;·&nbsp; Utilization colors = booked %: green ≥55% · amber 45–54% · red &lt;45% &nbsp;·&nbsp; Panel label: Thriving = all green · Watch = not all green, ≤1 red, ≥1 green · Needs Love = 2+ red or no green &nbsp;·&nbsp; Overdue Asana Tasks = incomplete tasks past their due date as of this update, all projects, by assignee
+  Sales = adjusted total &nbsp;·&nbsp; Utilization = booked ÷ available hrs (MTD) &nbsp;·&nbsp; Retention = retained within 180 days &nbsp;·&nbsp; Products per Sale = Mangomint’s “Avg Product Total Per Sale” (top row; trend colors like Sales) &nbsp;·&nbsp; Memberships = active (membership payments that month; current month = memberships Active today in Apps &rarr; Memberships, paused/scheduled not counted; internal and room-rent plans excluded), dot = new memberships &nbsp;·&nbsp; Sales/Memberships colors = trend vs prior month: green &gt;+1% · amber ±1% · red &lt;−1% &nbsp;·&nbsp; Retention colors = green &gt;+1pt · amber ±1pt · red &lt;−1pt &nbsp;·&nbsp; Utilization colors = booked %: green ≥55% · amber 45–54% · red &lt;45% &nbsp;·&nbsp; Panel label: Thriving = all green · Watch = not all green, ≤1 red, ≥1 green · Needs Love = 2+ red or no green &nbsp;·&nbsp; Overdue Asana Tasks = incomplete tasks past their due date as of this update, all projects, by assignee
 </footer>
 
 <script>
