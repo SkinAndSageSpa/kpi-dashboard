@@ -32,6 +32,7 @@
  * Env vars:
  *   SKINSAGE_MANGOMINT_COOKIES
  *   WAXON_MANGOMINT_COOKIES
+ *   BABALOUISE_MANGOMINT_COOKIES (optional — BabaLouise column shows "not connected yet" without it)
  */
 
 const { chromium } = require('playwright');
@@ -91,11 +92,15 @@ function periodKey(monthsAgo) {
 
 const SCREENSHOT_DIR = process.env.SCREENSHOT_DIR || '/tmp/kpi-screenshots';
 
-// Business-level (2-column) panels show 3 historic months + current; location
+// Business-level (3-column) panels show 3 historic months + current; location
 // panels show 2 historic + current — same fetch/calc code, just fewer months back.
 const ACCOUNTS = [
   { key: 'skinsage', label: 'Skin & Sage', locationId: '560372', cookieEnv: 'SKINSAGE_MANGOMINT_COOKIES', monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'] },
   { key: 'waxon',    label: 'WAXON',       locationId: '812513', cookieEnv: 'WAXON_MANGOMINT_COOKIES',    monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps', 'mem'] },
+  // BabaLouise (added 2026-12-14): its own Mangomint account + cookie secret.
+  // optional = until the secret is added, the column shows "not connected yet"
+  // instead of failing the whole run.
+  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'mem'] },
 ];
 
 // Metrics an account scrape fetches (default: the owner dashboard's three).
@@ -1398,6 +1403,11 @@ async function main() {
 
   try {
     for (const account of ACCOUNTS) {
+      if (account.optional && !process.env[account.cookieEnv]) {
+        console.log(`\n${account.label}: ${account.cookieEnv} not set — column shows "not connected yet"`);
+        businessData.push({ key: account.key, label: account.label, error: 'not connected', notConnected: account.cookieEnv, periods: nullPeriods(account.monthsBack) });
+        continue;
+      }
       try {
         businessData.push(await scrapeAccount(browser, account, cache));
         saveCache(cache); // checkpoint — a run killed by the job timeout keeps what it fetched
