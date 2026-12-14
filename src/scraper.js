@@ -101,12 +101,12 @@ const ACCOUNTS = [
   // BabaLouise (added 2026-12-14): its own Mangomint account + cookie secret.
   // optional = until the secret is added, the column shows "not connected yet"
   // instead of failing the whole run.
-  // excludeStaff (Morgan 2026-12-14): Sales/Utilization/Retention count every
+  // excludeStaff (Morgan 2026-12-14; Marjory added same day): Sales/Utilization/Retention count every
   // staff member EXCEPT these (matched on the start of their Mangomint name), so
   // anyone hired later is included automatically. Memberships are client-level
   // and BabaLouise has none anyway. See prepareExcludedStaff.
   { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps'], // no memberships at BabaLouise
-    excludeStaff: /^\s*(nigel|diane|rachel|morgan|baba\s*louise)\b/i },
+    excludeStaff: /^\s*(nigel|diane|rachel|morgan|marjory|baba\s*louise)\b/i },
 ];
 
 // Metrics an account scrape fetches (default: the owner dashboard's three).
