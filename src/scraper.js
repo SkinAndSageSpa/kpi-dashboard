@@ -105,12 +105,16 @@ const ACCOUNTS = [
   // staff member EXCEPT these (matched on the start of their Mangomint name), so
   // anyone hired later is included automatically. Memberships are client-level
   // and BabaLouise has none anyway. See prepareExcludedStaff.
-  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps'], // no memberships at BabaLouise
+  { key: 'babalouise', label: 'BabaLouise', locationId: '519725', cookieEnv: 'BABALOUISE_MANGOMINT_COOKIES', optional: true, monthsBack: 4, metrics: ['sales', 'util', 'ret', 'pps', 'rent'], // no client memberships; 'rent' = rental memberships
     excludeStaff: /^\s*(nigel|diane|rachel|morgan|marjory|baba\s*louise)\b/i },
 ];
 
 // Metrics an account scrape fetches (default: the owner dashboard's three).
 // 'pps' = BI Sales "Avg Product Total Per Sale" — manager pages + owner top row (all 3 businesses).
+// 'rent' = Membership Payments $ total (Total row, Sales column) — BabaLouise's
+// memberships are all chair/room rentals (Master Stylist, Salon Manager & Master
+// Stylist). Not staff-filtered, and not part of Sales Summary's Adjusted Total
+// (probe10, 2026-12-14), so it's stacked on top of sales without double-counting.
 // 'mem' = Membership Payments counts per membership name — owner page business +
 // location panels (location panels narrow every membership report to their locationIds).
 const DEFAULT_METRICS = ['sales', 'util', 'ret'];
@@ -992,6 +996,38 @@ function parseMemberships(text) {
   return { total: total - internal, new: newCount - internalNew, byName, excludesInternal: true };
 }
 
+// Membership Payments "Total" row -> $ in the Sales column (4th), e.g.
+//   Total | 6 | 0 | $1,294.00
+function parseMembershipSalesTotal(text) {
+  const lines = text.split('\n');
+  const head = lines.findIndex(l => /^Name\tTotal\tNew\tSales/.test(l));
+  if (head < 0) throw new Error('Membership Payments header not found. First lines: ' + lines.slice(0, 4).join(' | '));
+  const tot = lines.slice(head + 1).find(l => l.startsWith('Total\t'));
+  if (!tot) throw new Error('Membership Payments total row not found');
+  const v = parseDollar(parseRow(tot)[3]);
+  if (v === null || v === undefined || isNaN(v)) throw new Error('Membership Payments sales total unreadable: ' + tot);
+  return v;
+}
+
+async function fetchRentalSales(page, reportUrl, monthsAgo, isCurrent) {
+  const win = isCurrent ? salesMTDWindow() : completedMonthWindow(monthsAgo);
+  const url = new URL(reportUrl);
+  const settings = JSON.parse(url.searchParams.get('settings') || '{}');
+  settings.timePeriodStart        = win.start;
+  settings.timePeriodEndExclusive = win.endExclusive;
+  url.searchParams.set('settings', JSON.stringify(settings));
+  const p = await page.context().newPage();
+  try {
+    await p.goto(url.toString(), { waitUntil: 'domcontentloaded' });
+    await p.waitForTimeout(3000);
+    const v = parseMembershipSalesTotal(await p.evaluate(() => document.body?.innerText || ''));
+    console.log(`  [Rental memberships] ${win.start}..${win.endExclusive}: $${v.toLocaleString()}`);
+    return v;
+  } finally {
+    await p.close();
+  }
+}
+
 // Not client memberships: staff-perk plans like "Spa Leader Benefit (internal)" and
 // room-rent plans like "Rent | Queen Anne Treatment Room" (Morgan 2026-11-02).
 const INTERNAL_PLAN = /\(internal\)|^\s*rent\s*\|/i;
@@ -1125,6 +1161,9 @@ async function scrapeAccount(browser, account, cache) {
   const getMemberships = p => metrics.includes('mem')
     ? withRetry(async () => fetchMemberships(page, await membershipReportUrl(), p.monthsAgo, p.isCurrent, locationIds), 'Memberships')
     : null;
+  const getRental = p => metrics.includes('rent')
+    ? withRetry(async () => fetchRentalSales(page, await membershipReportUrl(), p.monthsAgo, p.isCurrent), 'Rental memberships')
+    : null;
 
   for (const p of periods) {
     const key    = periodKey(p.monthsAgo);
@@ -1140,6 +1179,11 @@ async function scrapeAccount(browser, account, cache) {
       console.log(`  Cached ${key} has no memberships — fetching memberships only`);
       const m = await getMemberships(p);
       if (m) cached.memberships = m;
+    }
+    if (!p.isCurrent && cached && metrics.includes('rent') && cached.rentalSales == null) {
+      console.log(`  Cached ${key} has no rental memberships — fetching them only`);
+      const r = await getRental(p);
+      if (r !== null && r !== undefined) cached.rentalSales = r;
     }
     if (!p.isCurrent && cached && cached.retentionMethod !== RETENTION_METHOD
         && (!metrics.includes('pps') || 'productPerSale' in cached)) {
@@ -1180,11 +1224,15 @@ async function scrapeAccount(browser, account, cache) {
     const productPerSale    = ppsResult?.productPerSale ?? null;
     const productSalesCount = ppsResult?.salesCount ?? null;
     const memberships       = await getMemberships(p);
+    const rentalSales       = metrics.includes('rent') ? await getRental(p) : null;
 
     const daysElapsed = p.isCurrent ? dayOfMonth() : null;
     const totalDays   = p.isCurrent ? daysInMonth(0) : null;
     const projectedSales = (p.isCurrent && sales !== null && daysElapsed > 0)
       ? Math.round((sales / daysElapsed) * totalDays)
+      : null;
+    const projectedRentalSales = (p.isCurrent && rentalSales !== null && daysElapsed > 0)
+      ? Math.round((rentalSales / daysElapsed) * totalDays)
       : null;
 
     console.log(`  → sales=$${sales?.toLocaleString()} proj=$${projectedSales?.toLocaleString()} util=${utilization}% avail=${availableHours}h ret=${retention}% product/sale=$${productPerSale}`);
@@ -1192,12 +1240,14 @@ async function scrapeAccount(browser, account, cache) {
     const periodData = { sales, projectedSales, utilization, availableHours, retention, existingRetPct, newRetPct, retentionMethod: RETENTION_METHOD };
     if (metrics.includes('pps')) Object.assign(periodData, { productPerSale, productSalesCount });
     if (metrics.includes('mem')) periodData.memberships = memberships;
+    if (metrics.includes('rent')) Object.assign(periodData, { rentalSales, projectedRentalSales });
     // Only cache a completed month once every metric actually came back —
     // otherwise a transient failure (e.g. a stuck overlay blocking a click)
     // gets baked in as permanent nulls until the cache schema version bumps.
     const complete = (!metrics.includes('sales') || sales !== null) && utilization !== null && retention !== null
       && (!metrics.includes('pps') || productPerSale !== null)
-      && (!metrics.includes('mem') || memberships !== null);
+      && (!metrics.includes('mem') || memberships !== null)
+      && (!metrics.includes('rent') || rentalSales !== null);
     if (!p.isCurrent && complete) bizCache.periods[key] = periodData;
 
     results.push({ label: p.label, monthsAgo: p.monthsAgo, isCurrent: p.isCurrent, ...periodData });
