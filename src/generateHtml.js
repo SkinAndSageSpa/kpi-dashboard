@@ -144,6 +144,60 @@ function bigChart(values, labels, health, fmtBar, projectedTop = null, minSlots 
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;overflow:visible">${els}</svg>`;
 }
 
+// Sales bars with rental-membership $ stacked on top (BabaLouise, 2026-12-14).
+// Bottom = Sales Summary adjusted total (health color on the current bar),
+// top = Membership Payments $ (rentals) in RENT_FILL. Current month also gets the
+// faint projected shell for the projected combined total, like bigChart.
+const RENT_FILL = '#8f7fb0', RENT_FILL_PAST = '#d6cfe4';
+function salesRentChart(periods, health, fmtBar) {
+  const n = periods.length;
+  const pad = 8, barW = 46, gap = 12;
+  const W = n * barW + (n - 1) * gap + pad * 2, H = 100;
+  const maxBarH = 64, botY = 80, labY = 95;
+  const curFill = HEALTH_FILL[health] || HEALTH_FILL.neutral;
+
+  const rows = periods.map(p => {
+    const s = p?.sales ?? 0, r = p?.rentalSales ?? 0;
+    const proj = p?.isCurrent ? (p.projectedSales ?? s) + (p.projectedRentalSales ?? r) : null;
+    return { s, r, tot: s + r, proj, has: p?.sales != null || p?.rentalSales != null };
+  });
+  const maxVal = Math.max(...rows.map(x => Math.max(x.tot, x.proj || 0)), 1);
+  const h = v => (v > 0 ? Math.max(3, Math.round((v / maxVal) * maxBarH)) : 0);
+
+  const els = rows.map((x, i) => {
+    const pos = (n - 1) - i;  // i=0 (current) → rightmost
+    const bx = pad + pos * (barW + gap);
+    const cx = (bx + barW / 2).toFixed(1);
+    const isCurrent = i === 0;
+    let out = '';
+    const sH = h(x.s), rH = h(x.r);
+    const stackH = x.tot > 0 ? Math.max(6, sH + rH) : 5;
+    let top = botY - stackH;
+    if (isCurrent && x.proj && x.proj > x.tot) {
+      const pH = Math.max(stackH, Math.round((x.proj / maxVal) * maxBarH));
+      out += `<rect x="${bx.toFixed(1)}" y="${botY - pH}" width="${barW}" height="${pH}" rx="5" fill="${curFill}" opacity="0.25"/>`;
+      top = botY - pH;
+    }
+    if (x.tot <= 0) {
+      out += `<rect x="${bx.toFixed(1)}" y="${botY - 5}" width="${barW}" height="5" rx="5" fill="#e8ddd9"/>`;
+    } else {
+      // Rental segment first (full stack height, rounded), then sales over its lower part.
+      if (rH > 0) out += `<rect x="${bx.toFixed(1)}" y="${botY - stackH}" width="${barW}" height="${stackH}" rx="5" fill="${isCurrent ? RENT_FILL : RENT_FILL_PAST}"/>`;
+      if (sH > 0) out += `<rect x="${bx.toFixed(1)}" y="${botY - (rH > 0 ? Math.min(sH, stackH) : stackH)}" width="${barW}" height="${rH > 0 ? Math.min(sH, stackH) : stackH}" rx="5" fill="${isCurrent ? curFill : '#e8ddd9'}"/>`;
+    }
+    const labelVal = isCurrent && x.proj && x.proj > x.tot ? x.proj : x.tot;
+    if (x.has && labelVal > 0) {
+      const col = isCurrent ? (x.proj && x.proj > x.tot ? curFill : '#3c2f2a') : '#b09088';
+      out += `<text x="${cx}" y="${top - 6}" text-anchor="middle" font-size="10" fill="${col}" font-weight="${isCurrent ? 600 : 400}">${fmtBar(labelVal)}</text>`;
+    }
+    out += `<text x="${cx}" y="${labY}" text-anchor="middle" font-size="10" fill="#b09088">${monthAbbrev(periods[i]?.label || '')}</text>`;
+    return out;
+  }).join('');
+
+  const legend = `<div class="stack-legend"><span><i style="background:${curFill}"></i>Services &amp; products</span><span><i style="background:${RENT_FILL}"></i>Rental memberships</span></div>`;
+  return `<div style="width:100%"><svg viewBox="0 0 ${W} ${H}" width="100%" style="display:block;overflow:visible">${els}</svg>${legend}</div>`;
+}
+
 // Utilization bars (booked %) with available-hours dot + label below the dot.
 // Dot Y axis uses 55% of bar height max so dots sit in the lower bar area,
 // clear of the booked-% label at the top.
@@ -386,20 +440,24 @@ function businessPanel(biz, errorText = OWNER_ERROR_TEXT) {
   const [cur, m1] = periods;
   const pLabels = periods.map(p => p?.label);
 
-  const sh = trendHealthSales(cur?.projectedSales, m1?.sales, OWNER_PCT_BAND);
+  // Rental memberships (BabaLouise): Sales card = services/products + rentals,
+  // stacked; health = projected combined total vs last month's combined total.
+  const hasRent = periods.some(p => p && 'rentalSales' in p);
+  const plus = (a, b) => (a == null && b == null) ? null : (a ?? 0) + (b ?? 0);
+  const salesFmt = v => '$' + (v >= 1000 ? Math.round(v / 1000) + 'k' : Math.round(v));
+  const sh = hasRent
+    ? trendHealthSales(plus(cur?.projectedSales ?? cur?.sales, cur?.projectedRentalSales ?? cur?.rentalSales), plus(m1?.sales, m1?.rentalSales), OWNER_PCT_BAND)
+    : trendHealthSales(cur?.projectedSales, m1?.sales, OWNER_PCT_BAND);
   const projectedTop = (cur?.projectedSales && cur?.sales && cur.projectedSales > cur.sales)
     ? cur.projectedSales - cur.sales
     : null;
   const salesCard = kpiCard({
     label: 'Sales',
     health: sh,
-    currentDisplay: fmt$(cur?.sales),
-    chart: bigChart(
-      periods.map(p => p?.sales ?? null),
-      pLabels, sh,
-      v => '$' + (v >= 1000 ? Math.round(v / 1000) + 'k' : Math.round(v)),
-      projectedTop
-    ),
+    currentDisplay: fmt$(hasRent ? plus(cur?.sales, cur?.rentalSales) : cur?.sales),
+    chart: hasRent
+      ? salesRentChart(periods, sh, salesFmt)
+      : bigChart(periods.map(p => p?.sales ?? null), pLabels, sh, salesFmt, projectedTop),
     projRow: '',
     mtd: true,
   });
@@ -699,6 +757,8 @@ header h1 {
 .overdue-card.red .overdue-big-num { color: var(--rose); }
 .overdue-card.green .overdue-big-num { color: var(--green); }
 .overdue-card.neutral .overdue-big-num { color: var(--muted); }
+.stack-legend { display: flex; gap: 12px; justify-content: center; margin-top: 4px; font-size: 10px; color: var(--muted); }
+.stack-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 4px; vertical-align: 0; }
 .locations-grid {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
@@ -958,7 +1018,7 @@ ${locationsSection(locations)}
 ${overdueSection(overdue)}
 
 <footer>
-  Sales = adjusted total &nbsp;·&nbsp; Utilization = booked ÷ available hrs (MTD) &nbsp;·&nbsp; Retention = retained within 180 days &nbsp;·&nbsp; Products per Sale = Mangomint’s “Avg Product Total Per Sale” (top row; trend colors like Sales) &nbsp;·&nbsp; Memberships = active (membership payments that month; current month = memberships Active today in Apps &rarr; Memberships, paused/scheduled not counted; internal and room-rent plans excluded), dot = new memberships &nbsp;·&nbsp; Sales/Memberships colors = trend vs prior month: green &gt;+1% · amber ±1% · red &lt;−1% &nbsp;·&nbsp; Retention colors = green &gt;+1pt · amber ±1pt · red &lt;−1pt &nbsp;·&nbsp; Utilization colors = booked %: green ≥55% · amber 45–54% · red &lt;45% &nbsp;·&nbsp; Panel label: Thriving = all green · Watch = not all green, ≤1 red, ≥1 green · Needs Love = 2+ red or no green &nbsp;·&nbsp; Overdue Asana Tasks = incomplete tasks past their due date as of this update, all projects, by assignee
+  Sales = adjusted total (BabaLouise: plus rental memberships from Membership Payments, stacked) &nbsp;·&nbsp; Utilization = booked ÷ available hrs (MTD) &nbsp;·&nbsp; Retention = retained within 180 days &nbsp;·&nbsp; Products per Sale = Mangomint’s “Avg Product Total Per Sale” (top row; trend colors like Sales) &nbsp;·&nbsp; Memberships = active (membership payments that month; current month = memberships Active today in Apps &rarr; Memberships, paused/scheduled not counted; internal and room-rent plans excluded), dot = new memberships &nbsp;·&nbsp; Sales/Memberships colors = trend vs prior month: green &gt;+1% · amber ±1% · red &lt;−1% &nbsp;·&nbsp; Retention colors = green &gt;+1pt · amber ±1pt · red &lt;−1pt &nbsp;·&nbsp; Utilization colors = booked %: green ≥55% · amber 45–54% · red &lt;45% &nbsp;·&nbsp; Panel label: Thriving = all green · Watch = not all green, ≤1 red, ≥1 green · Needs Love = 2+ red or no green &nbsp;·&nbsp; Overdue Asana Tasks = incomplete tasks past their due date as of this update, all projects, by assignee
 </footer>
 
 <script>
