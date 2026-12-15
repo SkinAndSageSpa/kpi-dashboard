@@ -1,0 +1,23 @@
+name: Probe 10 — BabaLouise rental membership sales (read-only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SCREENSHOT_DIR: /tmp/kpi-screenshots
+      BABALOUISE_MANGOMINT_COOKIES: ${{ secrets.BABALOUISE_MANGOMINT_COOKIES }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install dependencies
+        run: npm install
+      - name: Install Playwright browsers
+        run: npx playwright install chromium --with-deps
+      - name: Run probe10
+        run: node src/probe10.js
