@@ -275,6 +275,28 @@ async function dismissOverlays(page) {
 // Use .last() when selecting a month that matches the current trigger text
 // (both the trigger and the dropdown option show the same string).
 
+// Mangomint's Dec 2026 Reports redesign moved the classic report list (left
+// sidebar + settings form + Generate button + /api/v1/reports/<name>/html
+// iframe) to /legacy-reports; /reports is now a card grid with none of that.
+// Open the legacy page; fall back to /reports for accounts not yet migrated.
+async function openReport(page, base, reportName) {
+  for (const path of ['legacy-reports', 'reports']) {
+    await page.goto(`${base}/${path}`, { waitUntil: 'domcontentloaded' });
+    await settle(page, 3000);
+    await dismissOverlays(page);
+    const item = page.getByText(reportName, { exact: true }).first();
+    try {
+      await item.waitFor({ state: 'visible', timeout: 10000 });
+    } catch {
+      console.warn(`  "${reportName}" not found on /${path} (${page.url()})`);
+      continue;
+    }
+    await item.click();
+    return;
+  }
+  throw new Error(`Report "${reportName}" not found on /legacy-reports or /reports`);
+}
+
 // For the current month's BI Appointments report, use a Custom date range
 // (1st of month → today) instead of the full month name. This excludes
 // future scheduled hours from the available-hours denominator, giving true MTD.
@@ -551,11 +573,7 @@ function salesMTDWindow() {
 async function fetchSales(page, base, monthOption, snapPrefix, location = null, isCurrent = false, monthsAgo = 0, locationIds = null, staffIds = null) {
   console.log(`\n  [Sales] ${monthOption}${location ? ` [${location}]` : ''}`);
 
-  await page.goto(`${base}/reports`, { waitUntil: 'domcontentloaded' });
-  await settle(page, 3000);
-  await dismissOverlays(page);
-
-  await page.getByText('Sales Summary', { exact: true }).first().click();
+  await openReport(page, base, 'Sales Summary');
   await settle(page, 3000);
 
   await selectPeriod(page, monthOption, `${snapPrefix}_sales`);
@@ -673,11 +691,7 @@ function completedMonthWindow(monthsAgo) {
 async function fetchUtilization(page, base, monthOption, snapPrefix, isCurrent = false, location = null, monthsAgo = 0, locationIds = null, staffIds = null) {
   console.log(`\n  [Utilization] ${monthOption}${location ? ` [${location}]` : ''}`);
 
-  await page.goto(`${base}/reports`, { waitUntil: 'domcontentloaded' });
-  await settle(page, 3000);
-  await dismissOverlays(page);
-
-  await page.getByText('Business Intelligence: Appointments', { exact: true }).first().click();
+  await openReport(page, base, 'Business Intelligence: Appointments');
   await settle(page, 3000);
 
   await selectPeriod(page, monthOption, `${snapPrefix}_util`);
@@ -807,11 +821,7 @@ const RETENTION_METHOD = `rolling${RETENTION_WINDOW_DAYS}`;
 async function fetchRetention(page, base, monthOption, snapPrefix, monthsAgo = 0, location = null, locationIds = null, staffIds = null) {
   console.log(`\n  [Retention] ${monthOption}${location ? ` [${location}]` : ''}`);
 
-  await page.goto(`${base}/reports`, { waitUntil: 'domcontentloaded' });
-  await settle(page, 3000);
-  await dismissOverlays(page);
-
-  await page.getByText('Client Retention', { exact: true }).first().click();
+  await openReport(page, base, 'Client Retention');
   await settle(page, 3000);
 
   await selectPeriod(page, monthOption, `${snapPrefix}_ret`);
@@ -879,10 +889,7 @@ async function fetchRetention(page, base, monthOption, snapPrefix, monthsAgo = 0
  */
 async function fetchProductPerSale(page, base, monthsAgo, isCurrent, locationIds = null, staffIds = null) {
   console.log(`\n  [Product/sale] ${monthLabel(monthsAgo)}`);
-  await page.goto(`${base}/reports`, { waitUntil: 'domcontentloaded' });
-  await settle(page, 3000);
-  await dismissOverlays(page);
-  await page.getByText('Business Intelligence: Sales', { exact: true }).first().click();
+  await openReport(page, base, 'Business Intelligence: Sales');
   await settle(page, 3000);
   await selectAllStaff(page, null);
   await dismissOverlays(page);
@@ -1287,10 +1294,7 @@ async function scrapeAccount(browser, account, cache) {
 
 // Generate a report with all staff selected; return its iframe URL.
 async function generateReportUrl(page, base, reportName, urlFragment, allStaff) {
-  await page.goto(`${base}/reports`, { waitUntil: 'domcontentloaded' });
-  await settle(page, 3000);
-  await dismissOverlays(page);
-  await page.getByText(reportName, { exact: true }).first().click();
+  await openReport(page, base, reportName);
   await settle(page, 3000);
   if (allStaff) await selectAllStaff(page, null);
   await dismissOverlays(page);
